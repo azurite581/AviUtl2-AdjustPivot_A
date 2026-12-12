@@ -33,10 +33,7 @@ impl UiConfig {
     pub const HEADER_COLLAPSED_HEIGHT: f32 = 8.0;
     pub const HEADER_BUTTON_SIZE: [f32; 2] = [15.0, 15.0];
     pub const HEADER_ITEM_SPACING: f32 = 2.0;
-    pub const COORD_BUTTON_PADDING: [f32; 2] = [0.0, 0.0];
     pub const COORD_BUTTON_SIZE: [f32; 2] = [25.0, 25.0];
-    pub const MIN_COL_HEIGHT: f32 = 10.0;
-    pub const MIN_COL_WIDTH: f32 = 10.0;
     pub const MODAL_PADDING: f32 = 20.0;
 }
 
@@ -91,6 +88,14 @@ effect.name=中心ずらし_A
 その他.hide=1
 PI="#;
 
+    fn calc_button_size(scale: u32) -> [f32; 2] {
+        let scale = scale as f32 / 100.0;
+        [
+            UiConfig::COORD_BUTTON_SIZE[0] * scale,
+            UiConfig::COORD_BUTTON_SIZE[1] * scale,
+        ]
+    }
+
     fn new() -> Self {
         Self {
             coord: Coord::Center,
@@ -133,11 +138,7 @@ impl AdjustPivotApp {
             .button_scale
             .clamp(UiConfig::BUTTON_SCALE_MIN, UiConfig::BUTTON_SCALE_MAX);
 
-        let button_w =
-            UiConfig::COORD_BUTTON_SIZE[0] * (app_config.settings.button_scale as f32 / 100.0);
-        let button_h =
-            UiConfig::COORD_BUTTON_SIZE[1] * (app_config.settings.button_scale as f32 / 100.0);
-        app_config.coord_button_size = [button_w, button_h];
+        app_config.coord_button_size = AppConfig::calc_button_size(app_config.settings.button_scale);
 
         Self {
             _handle: frame_handle,
@@ -310,22 +311,14 @@ impl AdjustPivotApp {
                 });
             });
 
-            let button_w = UiConfig::COORD_BUTTON_SIZE[0]
-                * (self.app_config.settings.button_scale as f32 / 100.0);
-            let button_h = UiConfig::COORD_BUTTON_SIZE[1]
-                * (self.app_config.settings.button_scale as f32 / 100.0);
-            self.app_config.coord_button_size = [button_w, button_h];
+            self.app_config.coord_button_size = AppConfig::calc_button_size(self.app_config.settings.button_scale);
 
             ui.horizontal(|ui| {
                 if ui.button(tr("キャンセル")).clicked() {
                     self.app_config.show_settings_window = false;
                     if let Some(snapshot) = self.app_config.settings_snapshot.take() {
                         self.app_config.settings = snapshot;
-                        let button_w = UiConfig::COORD_BUTTON_SIZE[0]
-                            * (self.app_config.settings.button_scale as f32 / 100.0);
-                        let button_h = UiConfig::COORD_BUTTON_SIZE[1]
-                            * (self.app_config.settings.button_scale as f32 / 100.0);
-                        self.app_config.coord_button_size = [button_w, button_h];
+                        self.app_config.coord_button_size = AppConfig::calc_button_size(self.app_config.settings.button_scale);
                     }
                 }
                 if ui.button(tr("保存")).clicked() {
@@ -389,31 +382,44 @@ impl eframe::App for AdjustPivotApp {
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.scope(|ui| {
-                let button_size = if self.app_config.settings.button_scale_fit_to_window {
-                    const BUTTON_NUM: i32 = 3;
-                    let avail_min = ui.available_width().min(ui.available_height()) - UiConfig::GRID_SPACING[0] * (BUTTON_NUM - 1) as f32;
-                    let size = (avail_min / BUTTON_NUM as f32).max(UiConfig::COORD_BUTTON_SIZE[0] as f32);
-                    egui::Vec2::new(
-                        size,
-                        size,
-                    )
-                } else {
-                    egui::Vec2::new(
-                        self.app_config.coord_button_size[0] as f32,
-                        self.app_config.coord_button_size[1] as f32,
-                    )
-                };
+            let ppp = ui.ctx().pixels_per_point();
+            let snap_round = |v: f32| (v * ppp).round() / ppp;
+            let snap_floor = |v: f32| (v * ppp).floor() / ppp;
 
-                ui.style_mut().spacing.button_padding = egui::vec2(
-                    UiConfig::COORD_BUTTON_PADDING[0],
-                    UiConfig::COORD_BUTTON_PADDING[1],
-                );
-                egui::Grid::new("setting_grid")
-                    .min_col_width(UiConfig::MIN_COL_WIDTH)
-                    .min_row_height(UiConfig::MIN_COL_HEIGHT)
-                    .spacing(UiConfig::GRID_SPACING)
-                    .show(ui, |ui| {
+            let spacing = egui::Vec2::new(
+                snap_round(UiConfig::GRID_SPACING[0]),
+                snap_round(UiConfig::GRID_SPACING[1]),
+            );
+
+            let button_size = if self.app_config.settings.button_scale_fit_to_window {
+                const BUTTON_NUM: i32 = 3;
+                let min_size = ui.available_width().min(ui.available_height());
+                let axis_spacing = if min_size == ui.available_height() {
+                    spacing.y
+                } else {
+                    spacing.x
+                };
+                let avail_min = min_size - axis_spacing * (BUTTON_NUM - 1) as f32;
+                let size = (avail_min / BUTTON_NUM as f32).max(UiConfig::COORD_BUTTON_SIZE[0]);
+                egui::Vec2::splat(snap_floor(size))
+            } else {
+                egui::Vec2::new(
+                    snap_round(self.app_config.coord_button_size[0]),
+                    snap_round(self.app_config.coord_button_size[1]),
+                )
+            };
+
+            let mut aligned_rect = ui.available_rect_before_wrap();
+            aligned_rect.min = egui::pos2(
+                snap_round(aligned_rect.min.x),
+                snap_round(aligned_rect.min.y),
+            );
+
+            ui.scope_builder(egui::UiBuilder::new().max_rect(aligned_rect), |ui| {
+                ui.spacing_mut().item_spacing = spacing;
+                ui.style_mut().spacing.button_padding = egui::Vec2::ZERO;
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
                         if ui
                             .add_sized(
                                 button_size,
@@ -473,8 +479,9 @@ impl eframe::App for AdjustPivotApp {
                             self.app_config.is_coord_button_clicked = true;
                             self.app_config.coord = Coord::RightTop;
                         }
-                        ui.end_row();
+                    });
 
+                    ui.horizontal(|ui| {
                         if ui
                             .add_sized(
                                 button_size,
@@ -533,8 +540,9 @@ impl eframe::App for AdjustPivotApp {
                             self.app_config.is_coord_button_clicked = true;
                             self.app_config.coord = Coord::Right;
                         }
-                        ui.end_row();
+                    });
 
+                    ui.horizontal(|ui| {
                         if ui
                             .add_sized(
                                 button_size,
@@ -595,8 +603,8 @@ impl eframe::App for AdjustPivotApp {
                             self.app_config.is_coord_button_clicked = true;
                             self.app_config.coord = Coord::RightBottom;
                         }
-                        ui.end_row();
                     });
+                });
             });
 
             if self.app_config.is_coord_button_clicked {
